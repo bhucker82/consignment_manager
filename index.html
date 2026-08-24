@@ -112,8 +112,6 @@
       <button class="btn" onclick="exportData()" title="Export all data as a backup file">💾 Export</button>
       <button class="btn" onclick="document.getElementById('import-input').click()" title="Restore data from a backup file">📂 Import</button>
       <input type="file" id="import-input" accept=".json" style="display:none" onchange="importData(event)">
-      <button class="btn" onclick="switchTab('customers', document.querySelectorAll('.tab')[3])">👥 Customers</button>
-      <button class="btn btn-primary" onclick="openAddModal()">+ Add Item</button>
     </div>
 
   </div>
@@ -171,6 +169,7 @@
   <div id="tab-customers" style="display:none">
     <div class="search-row">
       <input type="text" id="cust-search" placeholder="Search customers…" oninput="renderCustomers()">
+      <button class="btn btn-primary" onclick="openAddCustomerModal()">+ Add Customer</button>
     </div>
     <div class="card" style="padding:0; overflow:hidden;">
       <div class="tbl-wrap">
@@ -245,7 +244,7 @@ function renderInventory() {
     return true;
   });
   const tbody = document.getElementById('inv-body');
-  if (!filtered.length) { tbody.innerHTML = `<tr><td colspan="8"><div class="empty">No items found. Click <strong>+ Add Item</strong> to get started.</div></td></tr>`; return; }
+  if (!filtered.length) { tbody.innerHTML = `<tr><td colspan="8"><div class="empty">No items found. Go to the Customers tab to add an item.</div></td></tr>`; return; }
   tbody.innerHTML = filtered.map(item => {
     const st = itemStatus(item);
     return `<tr>
@@ -352,7 +351,7 @@ function openAddModal(prefill={}, editId=null) {
         ${hasPrefill?`<div class="customer-tag">👤 ${esc(prefill.customerName)} <button onclick="clearCustomer()" aria-label="Clear customer">×</button></div>`:''}
         <div id="cust-field" style="${hasPrefill?'display:none':'display:flex;flex-direction:column;gap:5px;margin-bottom:12px;position:relative'}">
           <label style="font-size:12px;color:var(--text2);font-weight:500;">Customer name *</label>
-          <input id="f-name" type="text" placeholder="Type or select a name…" value="${esc(prefill.customerName||'')}" oninput="onCustInput()" onfocus="onCustFocus()" onblur="setTimeout(()=>{var d=document.getElementById('cust-dropdown');if(d)d.style.display='none'},300)" autocomplete="off">
+          <input id="f-name" type="text" placeholder="Type or select a name…" value="${esc(prefill.customerName||'')}" oninput="onCustInput()" onblur="setTimeout(()=>{var d=document.getElementById('cust-dropdown');if(d)d.style.display='none'},300)" autocomplete="off">
           <div id="cust-dropdown" class="customer-dropdown" style="display:none"></div>
         </div>
         <div id="contact-field" style="${hasPrefill?'display:none':'display:flex;flex-direction:column;gap:5px;margin-bottom:12px;position:relative'}">
@@ -378,16 +377,6 @@ function openAddModal(prefill={}, editId=null) {
       </div>
     </div>
   </div>`;
-  // After modal renders, show all customers immediately in the dropdown
-  if (!hasPrefill) {
-    setTimeout(() => {
-      const nameInput = document.getElementById('f-name');
-      if (nameInput) {
-        nameInput.focus();
-        onCustFocus();
-      }
-    }, 50);
-  }
 }
 
 function clearCustomer() {
@@ -415,14 +404,6 @@ function showCustDropdown(matches) {
       ${c.contact?`<div class="ccontact">${esc(c.contact)}</div>`:''}
     </div>`).join('');
   dd.style.display='block';
-}
-
-function onCustFocus() {
-  const q = (document.getElementById('f-name').value||'').toLowerCase().trim();
-  const matches = q
-    ? customers.filter(c => c.name.toLowerCase().includes(q)).slice(0,8)
-    : customers.slice().sort((a,b)=>a.name.localeCompare(b.name)).slice(0,8);
-  showCustDropdown(matches);
 }
 
 function onCustInput() {
@@ -588,6 +569,35 @@ function deleteCustomer(id) {
   customers = customers.filter(x=>x.id!==id); saveCusts(); renderAll();
 }
 
+
+function openAddCustomerModal() {
+  document.getElementById('modal-container').innerHTML = `
+  <div class="overlay" onclick="if(event.target===this)closeModal()">
+    <div class="modal">
+      <h2>Add New Customer</h2>
+      <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:1rem">
+        <div class="field"><label>Name *</label><input id="nc-name" type="text" placeholder="Jane Smith"></div>
+        <div class="field"><label>Phone / email</label><input id="nc-contact" type="text" placeholder="0400 000 000"></div>
+      </div>
+      <div class="actions">
+        <button class="btn" onclick="closeModal()">Cancel</button>
+        <button class="btn btn-primary" onclick="saveNewCustomer()">Save Customer</button>
+      </div>
+    </div>
+  </div>`;
+  setTimeout(()=>{ const el=document.getElementById('nc-name'); if(el) el.focus(); }, 50);
+}
+
+function saveNewCustomer() {
+  const name = document.getElementById('nc-name').value.trim();
+  const contact = document.getElementById('nc-contact').value.trim();
+  if (!name) { alert('Please enter a customer name.'); return; }
+  const exists = customers.find(c => c.name.toLowerCase() === name.toLowerCase());
+  if (exists) { alert(`${name} is already in your customer list.`); return; }
+  upsertCustomer(name, contact);
+  closeModal();
+  renderCustomers();
+}
 
 function exportData() {
   const data = { items, customers, exportedAt: new Date().toISOString(), version: 1 };
