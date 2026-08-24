@@ -112,6 +112,7 @@
       <button class="btn" onclick="exportData()" title="Export all data as a backup file">💾 Export</button>
       <button class="btn" onclick="document.getElementById('import-input').click()" title="Restore data from a backup file">📂 Import</button>
       <input type="file" id="import-input" accept=".json" style="display:none" onchange="importData(event)">
+      <button class="btn" onclick="switchTab('customers', document.querySelectorAll('.tab')[3])">👥 Customers</button>
     </div>
 
   </div>
