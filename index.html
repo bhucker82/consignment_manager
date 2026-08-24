@@ -350,12 +350,12 @@ function openAddModal(prefill={}, editId=null) {
       <h2>${title}</h2>
       <div style="margin-bottom:14px;">
         ${hasPrefill?`<div class="customer-tag">👤 ${esc(prefill.customerName)} <button onclick="clearCustomer()" aria-label="Clear customer">×</button></div>`:''}
-        <div id="cust-field" style="${hasPrefill?'display:none':'display:flex;flex-direction:column;gap:5px;margin-bottom:12px'}">
+        <div id="cust-field" style="${hasPrefill?'display:none':'display:flex;flex-direction:column;gap:5px;margin-bottom:12px;position:relative'}">
           <label style="font-size:12px;color:var(--text2);font-weight:500;">Customer name *</label>
-          <input id="f-name" type="text" placeholder="Type or select a name…" value="${esc(prefill.customerName||'')}" oninput="onCustInput()" onfocus="onCustFocus()" onblur="setTimeout(()=>{var d=document.getElementById('cust-dropdown');if(d)d.style.display='none'},200)" autocomplete="off">
+          <input id="f-name" type="text" placeholder="Type or select a name…" value="${esc(prefill.customerName||'')}" oninput="onCustInput()" onfocus="onCustFocus()" onblur="setTimeout(()=>{var d=document.getElementById('cust-dropdown');if(d)d.style.display='none'},300)" autocomplete="off">
           <div id="cust-dropdown" class="customer-dropdown" style="display:none"></div>
         </div>
-        <div id="contact-field" style="${hasPrefill?'display:none':'display:flex;flex-direction:column;gap:5px;margin-bottom:12px'}">
+        <div id="contact-field" style="${hasPrefill?'display:none':'display:flex;flex-direction:column;gap:5px;margin-bottom:12px;position:relative'}">
           <label style="font-size:12px;color:var(--text2);font-weight:500;">Phone / email</label>
           <input id="f-contact" type="text" placeholder="0400 000 000" value="${esc(prefill.contact||'')}">
         </div>
@@ -378,6 +378,16 @@ function openAddModal(prefill={}, editId=null) {
       </div>
     </div>
   </div>`;
+  // After modal renders, show all customers immediately in the dropdown
+  if (!hasPrefill) {
+    setTimeout(() => {
+      const nameInput = document.getElementById('f-name');
+      if (nameInput) {
+        nameInput.focus();
+        onCustFocus();
+      }
+    }, 50);
+  }
 }
 
 function clearCustomer() {
