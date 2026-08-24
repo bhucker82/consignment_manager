@@ -109,9 +109,13 @@
       <p>20% store commission · 80% to seller</p>
     </div>
     <div class="header-btns">
+      <button class="btn" onclick="exportData()" title="Export all data as a backup file">💾 Export</button>
+      <button class="btn" onclick="document.getElementById('import-input').click()" title="Restore data from a backup file">📂 Import</button>
+      <input type="file" id="import-input" accept=".json" style="display:none" onchange="importData(event)">
       <button class="btn" onclick="switchTab('customers', document.querySelectorAll('.tab')[3])">👥 Customers</button>
       <button class="btn btn-primary" onclick="openAddModal()">+ Add Item</button>
     </div>
+
   </div>
 
   <div class="stats" id="stats"></div>
@@ -348,7 +352,7 @@ function openAddModal(prefill={}, editId=null) {
         ${hasPrefill?`<div class="customer-tag">👤 ${esc(prefill.customerName)} <button onclick="clearCustomer()" aria-label="Clear customer">×</button></div>`:''}
         <div id="cust-field" style="${hasPrefill?'display:none':'display:flex;flex-direction:column;gap:5px;margin-bottom:12px'}">
           <label style="font-size:12px;color:var(--text2);font-weight:500;">Customer name *</label>
-          <input id="f-name" type="text" placeholder="Start typing a name…" value="${esc(prefill.customerName||'')}" oninput="onCustInput()" autocomplete="off">
+          <input id="f-name" type="text" placeholder="Type or select a name…" value="${esc(prefill.customerName||'')}" oninput="onCustInput()" onfocus="onCustFocus()" onblur="setTimeout(()=>{var d=document.getElementById('cust-dropdown');if(d)d.style.display='none'},200)" autocomplete="off">
           <div id="cust-dropdown" class="customer-dropdown" style="display:none"></div>
         </div>
         <div id="contact-field" style="${hasPrefill?'display:none':'display:flex;flex-direction:column;gap:5px;margin-bottom:12px'}">
@@ -391,27 +395,42 @@ function clearCustomer() {
   document.getElementById('f-name').focus();
 }
 
-function onCustInput() {
-  const q = document.getElementById('f-name').value.toLowerCase();
+function showCustDropdown(matches) {
   const dd = document.getElementById('cust-dropdown');
-  if (!q) { dd.style.display='none'; return; }
-  const matches = customers.filter(c => c.name.toLowerCase().includes(q)).slice(0,6);
+  if (!dd) return;
   if (!matches.length) { dd.style.display='none'; return; }
   dd.innerHTML = matches.map(c => `
-    <div class="customer-option" onclick="selectCustomer('${c.id}')">
+    <div class="customer-option" onmousedown="selectCustomer('${c.id}')">
       <div class="cname">${esc(c.name)}</div>
       ${c.contact?`<div class="ccontact">${esc(c.contact)}</div>`:''}
     </div>`).join('');
   dd.style.display='block';
 }
 
+function onCustFocus() {
+  const q = (document.getElementById('f-name').value||'').toLowerCase().trim();
+  const matches = q
+    ? customers.filter(c => c.name.toLowerCase().includes(q)).slice(0,8)
+    : customers.slice().sort((a,b)=>a.name.localeCompare(b.name)).slice(0,8);
+  showCustDropdown(matches);
+}
+
+function onCustInput() {
+  const q = document.getElementById('f-name').value.toLowerCase().trim();
+  const matches = q
+    ? customers.filter(c => c.name.toLowerCase().includes(q)).slice(0,8)
+    : customers.slice().sort((a,b)=>a.name.localeCompare(b.name)).slice(0,8);
+  showCustDropdown(matches);
+}
+
 function selectCustomer(id) {
   const c = customers.find(x=>x.id===id); if(!c) return;
-  document.getElementById('f-name').value = c.name;
-  document.getElementById('f-contact').value = c.contact||'';
-  document.getElementById('f-contact').classList.add('autofilled');
-  document.getElementById('cust-dropdown').style.display='none';
-  setTimeout(()=>document.getElementById('f-contact').classList.remove('autofilled'),1500);
+  const nameEl = document.getElementById('f-name');
+  const contactEl = document.getElementById('f-contact');
+  const dd = document.getElementById('cust-dropdown');
+  if(nameEl) nameEl.value = c.name;
+  if(contactEl) { contactEl.value = c.contact||''; contactEl.classList.add('autofilled'); setTimeout(()=>contactEl.classList.remove('autofilled'),1500); }
+  if(dd) dd.style.display='none';
 }
 
 function saveItem(existingId) {
@@ -557,6 +576,35 @@ function deleteCustomer(id) {
     : `Permanently delete ${c.name}?`;
   if (!confirm(msg)) return;
   customers = customers.filter(x=>x.id!==id); saveCusts(); renderAll();
+}
+
+
+function exportData() {
+  const data = { items, customers, exportedAt: new Date().toISOString(), version: 1 };
+  const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const date = new Date().toISOString().slice(0,10);
+  a.href = url; a.download = `consignment-backup-${date}.json`;
+  a.click(); URL.revokeObjectURL(url);
+}
+
+function importData(event) {
+  const file = event.target.files[0]; if(!file) return;
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    try {
+      const data = JSON.parse(e.target.result);
+      if (!data.items || !Array.isArray(data.items)) { alert('Invalid backup file.'); return; }
+      if (!confirm(`This will replace all current data with the backup from ${data.exportedAt ? new Date(data.exportedAt).toLocaleString('en-AU') : 'unknown date'}. Are you sure?`)) return;
+      items = data.items || [];
+      customers = data.customers || [];
+      saveItems(); saveCusts(); renderAll();
+      alert('Data restored successfully!');
+    } catch(err) { alert('Could not read backup file. Make sure it\'s a valid export.'); }
+  };
+  reader.readAsText(file);
+  event.target.value = '';
 }
 
 loadData();
