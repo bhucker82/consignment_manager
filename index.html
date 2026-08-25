@@ -175,8 +175,8 @@
     <div class="card" style="padding:0; overflow:hidden;">
       <div class="tbl-wrap">
         <table>
-          <colgroup><col style="width:22%"><col style="width:22%"><col style="width:10%"><col style="width:10%"><col style="width:14%"><col style="width:22%"></colgroup>
-          <thead><tr><th>Name</th><th>Contact</th><th>Items</th><th>Sold</th><th>Total Sales</th><th>Actions</th></tr></thead>
+          <colgroup><col style="width:18%"><col style="width:15%"><col style="width:18%"><col style="width:8%"><col style="width:8%"><col style="width:12%"><col style="width:21%"></colgroup>
+          <thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Items</th><th>Sold</th><th>Total Sales</th><th>Actions</th></tr></thead>
           <tbody id="cust-body"></tbody>
         </table>
       </div>
@@ -216,6 +216,19 @@ function upsertCustomer(name, contact) {
   customers.push(c); saveCusts(); return c;
 }
 
+function upsertCustomerFull(name, phone, email) {
+  name = name.trim(); phone = (phone||'').trim(); email = (email||'').trim();
+  let c = customers.find(c => c.name.toLowerCase() === name.toLowerCase());
+  if (c) {
+    if (phone) c.phone = phone;
+    if (email) c.email = email;
+    c.contact = [c.phone||'', c.email||''].filter(Boolean).join(' · ');
+    saveCusts(); return c;
+  }
+  c = { id: genId(), name, phone, email, contact: [phone,email].filter(Boolean).join(' · '), createdAt: new Date().toISOString() };
+  customers.push(c); saveCusts(); return c;
+}
+
 function itemStatus(item) {
   if (item.status === 'withdrawn') return 'withdrawn';
   if (item.status === 'sold') return 'sold';
@@ -227,12 +240,12 @@ function renderStats() {
   const active = items.filter(i => itemStatus(i) === 'active');
   const sold = items.filter(i => itemStatus(i) === 'sold');
   const totalSales = sold.reduce((s,i) => s + Number(i.salePrice||0), 0);
-  const unpaid = sold.filter(i => !i.paidOut).reduce((s,i) => s + Number(i.salePrice||0)*0.8, 0);
+  const owing = sold.filter(i => !i.paidOut).reduce((s,i) => s + Number(i.salePrice||0)*0.8, 0);
   document.getElementById('stats').innerHTML = `
     <div class="stat"><p class="stat-label">Active Listings</p><p class="stat-val">${active.length}</p></div>
     <div class="stat"><p class="stat-label">Total Sales</p><p class="stat-val">${fmtMoney(totalSales)}</p></div>
     <div class="stat"><p class="stat-label">Store Commission</p><p class="stat-val">${fmtMoney(totalSales*COMMISSION)}</p><p class="stat-sub">20% of sales</p></div>
-    <div class="stat"><p class="stat-label">Payouts Pending</p><p class="stat-val">${fmtMoney(unpaid)}</p><p class="stat-sub">owed to sellers</p></div>`;
+    <div class="stat" style="border:1px solid rgba(163,45,45,0.25);background:var(--danger-bg)"><p class="stat-label" style="color:var(--danger)">Owing to Sellers</p><p class="stat-val" style="color:var(--danger)">${fmtMoney(owing)}</p><p class="stat-sub" style="color:var(--danger)">unpaid credits</p></div>`;
 }
 
 function renderInventory() {
@@ -272,9 +285,10 @@ function renderSold() {
     return `<tr>
       <td title="${esc(item.customerName)}">${esc(item.customerName)}</td>
       <td title="${esc(item.product)}">${esc(item.product)}</td>
-      <td>${fmtMoney(sale)}</td><td>${fmtMoney(sale*0.2)}</td><td>${fmtMoney(sale*0.8)}</td>
+      <td>${fmtMoney(sale)}</td><td>${fmtMoney(sale*0.2)}</td>
+      <td style="${!item.paidOut?'color:var(--danger);font-weight:600':''}">${item.paidOut?fmtMoney(sale*0.8):'$0.00'}</td>
       <td>${fmtDate(item.dateBroughtIn)}</td><td>${fmtDate(item.saleDate)}</td>
-      <td>${item.paidOut?'<span class="badge badge-active">Paid</span>':'<span class="badge badge-withdrawn">Pending</span>'}</td>
+      <td>${item.paidOut?'<span class="badge badge-active">Paid</span>':'<span class="badge badge-withdrawn" style="color:var(--danger);background:var(--danger-bg);border-color:rgba(163,45,45,0.3)">Owing</span>'}</td>
       <td><div class="row-actions">
         ${!item.paidOut?`<button class="btn btn-sm btn-success" onclick="markPaid('${item.id}')">Pay Out</button>`:''}
         <button class="icon-btn" onclick="deleteItem('${item.id}')" title="Delete">🗑</button>
@@ -293,11 +307,12 @@ function renderCustomers() {
     const totalSales = cSold.reduce((s,i) => s+Number(i.salePrice||0), 0);
     return `<tr>
       <td title="${esc(c.name)}" style="font-weight:600">${esc(c.name)}</td>
-      <td title="${esc(c.contact)}">${esc(c.contact)||'—'}</td>
+      <td title="${esc(c.phone||'')}">${esc(c.phone||'—')}</td>
+      <td title="${esc(c.email||'')}">${esc(c.email||'—')}</td>
       <td>${cItems.length}</td><td>${cSold.length}</td>
       <td>${cSold.length ? fmtMoney(totalSales) : '—'}</td>
       <td><div class="row-actions">
-        <button class="btn btn-sm btn-primary" onclick="openAddModal({customerName:'${esc(c.name)}',contact:'${esc(c.contact)}'})">+ Item</button>
+        <button class="btn btn-sm btn-primary" onclick="openAddModal({customerName:'${esc(c.name)}',contact:'${esc(c.phone||'')}',email:'${esc(c.email||'')}'})">+ Item</button>
         <button class="btn btn-sm" onclick="editCustomer('${c.id}')">Edit</button>
         <button class="icon-btn" onclick="deleteCustomer('${c.id}')" title="Delete">🗑</button>
       </div></td></tr>`;
@@ -318,11 +333,23 @@ function renderReports() {
     <div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px"><span>${c}</span><span style="color:var(--text2)">${fmtMoney(a)}</span></div>
     <div style="height:7px;background:var(--bg3);border-radius:4px"><div style="height:100%;width:${(a/maxCat*100).toFixed(1)}%;background:#1D9E75;border-radius:4px"></div></div></div>`).join('')
     : '<p style="color:var(--text2);font-size:13px">No sales yet.</p>';
-  const byM = {}; sold.forEach(i => { const m = i.saleDate?i.saleDate.slice(0,7):'Unknown'; if(!byM[m])byM[m]={sales:0,count:0}; byM[m].sales+=Number(i.salePrice); byM[m].count++; });
+  const byM = {};
+  sold.forEach(i => {
+    const m = i.saleDate?i.saleDate.slice(0,7):'Unknown';
+    if(!byM[m]) byM[m]={sales:0,count:0,paid:0,owing:0};
+    byM[m].sales += Number(i.salePrice);
+    byM[m].count++;
+    if(i.paidOut) byM[m].paid += Number(i.salePrice)*0.8;
+    else byM[m].owing += Number(i.salePrice)*0.8;
+  });
   const months = Object.entries(byM).sort((a,b)=>b[0].localeCompare(a[0]));
   document.getElementById('monthly-summary').innerHTML = months.length ? `
-    <table><thead><tr><th>Month</th><th>Items Sold</th><th>Total Sales</th><th>Commission (20%)</th><th>Paid to Sellers</th></tr></thead>
-    <tbody>${months.map(([m,d])=>`<tr><td>${m}</td><td>${d.count}</td><td>${fmtMoney(d.sales)}</td><td>${fmtMoney(d.sales*0.2)}</td><td>${fmtMoney(d.sales*0.8)}</td></tr>`).join('')}</tbody></table>`
+    <table><thead><tr><th>Month</th><th>Items Sold</th><th>Total Sales</th><th>Commission (20%)</th><th>Paid to Sellers</th><th>Owing to Sellers</th></tr></thead>
+    <tbody>${months.map(([m,d])=>`<tr>
+      <td>${m}</td><td>${d.count}</td><td>${fmtMoney(d.sales)}</td><td>${fmtMoney(d.sales*0.2)}</td>
+      <td>${fmtMoney(d.paid)}</td>
+      <td style="${d.owing>0?'color:var(--danger);font-weight:600':''}">${d.owing>0?fmtMoney(d.owing):'—'}</td>
+    </tr>`).join('')}</tbody></table>`
     : '<p style="color:var(--text2);font-size:13px">No sales yet.</p>';
 }
 
@@ -355,9 +382,15 @@ function openAddModal(prefill={}, editId=null) {
           <input id="f-name" type="text" placeholder="Type or select a name…" value="${esc(prefill.customerName||'')}" oninput="onCustInput()" onblur="setTimeout(()=>{var d=document.getElementById('cust-dropdown');if(d)d.style.display='none'},300)" autocomplete="off">
           <div id="cust-dropdown" class="customer-dropdown" style="display:none"></div>
         </div>
-        <div id="contact-field" style="${hasPrefill?'display:none':'display:flex;flex-direction:column;gap:5px;margin-bottom:12px;position:relative'}">
-          <label style="font-size:12px;color:var(--text2);font-weight:500;">Phone / email</label>
-          <input id="f-contact" type="text" placeholder="0400 000 000" value="${esc(prefill.contact||'')}">
+        <div id="contact-field" style="${hasPrefill?'display:none':'display:flex;flex-direction:column;gap:12px;margin-bottom:12px'}">
+          <div style="display:flex;flex-direction:column;gap:5px">
+            <label style="font-size:12px;color:var(--text2);font-weight:500;">Phone</label>
+            <input id="f-phone" type="tel" placeholder="0400 000 000" value="${esc(prefill.phone||prefill.contact||'')}">
+          </div>
+          <div style="display:flex;flex-direction:column;gap:5px">
+            <label style="font-size:12px;color:var(--text2);font-weight:500;">Email</label>
+            <input id="f-email" type="email" placeholder="jane@email.com" value="${esc(prefill.email||'')}">
+          </div>
         </div>
         ${hasPrefill?`<input type="hidden" id="f-name" value="${esc(prefill.customerName||'')}"><input type="hidden" id="f-contact" value="${esc(prefill.contact||'')}">`:''}
       </div>
@@ -428,17 +461,20 @@ function selectCustomer(id) {
 function saveItem(existingId) {
   const nameEl = document.getElementById('f-name');
   const name = nameEl ? nameEl.value.trim() : '';
-  const contactEl = document.getElementById('f-contact');
-  const contact = contactEl ? contactEl.value.trim() : '';
+  const phoneEl = document.getElementById('f-phone');
+  const phone = phoneEl ? phoneEl.value.trim() : '';
+  const emailEl = document.getElementById('f-email');
+  const email = emailEl ? emailEl.value.trim() : '';
+  const contact = [phone, email].filter(Boolean).join(' · ');
   const product = document.getElementById('f-product').value.trim();
   const start = parseFloat(document.getElementById('f-start').value);
   const min = parseFloat(document.getElementById('f-min').value);
   if (!name||!product||isNaN(start)||isNaN(min)) { alert('Please fill in all required fields.'); return; }
   if (min > start) { alert('Minimum price cannot exceed starting price.'); return; }
-  upsertCustomer(name, contact);
+  upsertCustomerFull(name, phone, email);
   const existing = existingId ? items.find(i=>i.id===existingId) : null;
   const item = {
-    id: existingId||genId(), customerName:name, contact,
+    id: existingId||genId(), customerName:name, contact, phone, email,
     product, category:document.getElementById('f-cat').value,
     condition:document.getElementById('f-cond').value,
     brand:document.getElementById('f-brand').value.trim(),
@@ -540,7 +576,8 @@ function editCustomer(id) {
       <h2>Edit Customer</h2>
       <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:1rem">
         <div class="field"><label>Name *</label><input id="ec-name" type="text" value="${esc(c.name)}"></div>
-        <div class="field"><label>Phone / email</label><input id="ec-contact" type="text" value="${esc(c.contact||'')}"></div>
+        <div class="field"><label>Phone</label><input id="ec-phone" type="tel" value="${esc(c.phone||'')}"></div>
+        <div class="field"><label>Email</label><input id="ec-email" type="email" value="${esc(c.email||'')}"></div>
       </div>
       <div class="actions">
         <button class="btn" onclick="closeModal()">Cancel</button>
@@ -555,7 +592,10 @@ function saveCustomer(id) {
   const name = document.getElementById('ec-name').value.trim();
   if (!name) { alert('Name is required.'); return; }
   const oldName = c.name;
-  c.name = name; c.contact = document.getElementById('ec-contact').value.trim();
+  c.name = name;
+  c.phone = document.getElementById('ec-phone').value.trim();
+  c.email = document.getElementById('ec-email').value.trim();
+  c.contact = [c.phone, c.email].filter(Boolean).join(' · ');
   items.forEach(i => { if(i.customerName.toLowerCase()===oldName.toLowerCase()) i.customerName=name; });
   saveCusts(); saveItems(); closeModal(); renderAll();
 }
@@ -578,7 +618,8 @@ function openAddCustomerModal() {
       <h2>Add New Customer</h2>
       <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:1rem">
         <div class="field"><label>Name *</label><input id="nc-name" type="text" placeholder="Jane Smith"></div>
-        <div class="field"><label>Phone / email</label><input id="nc-contact" type="text" placeholder="0400 000 000"></div>
+        <div class="field"><label>Phone</label><input id="nc-phone" type="tel" placeholder="0400 000 000"></div>
+        <div class="field"><label>Email</label><input id="nc-email" type="email" placeholder="jane@email.com"></div>
       </div>
       <div class="actions">
         <button class="btn" onclick="closeModal()">Cancel</button>
@@ -591,11 +632,13 @@ function openAddCustomerModal() {
 
 function saveNewCustomer() {
   const name = document.getElementById('nc-name').value.trim();
-  const contact = document.getElementById('nc-contact').value.trim();
+  const phone = document.getElementById('nc-phone').value.trim();
+  const email = document.getElementById('nc-email').value.trim();
   if (!name) { alert('Please enter a customer name.'); return; }
   const exists = customers.find(c => c.name.toLowerCase() === name.toLowerCase());
   if (exists) { alert(`${name} is already in your customer list.`); return; }
-  upsertCustomer(name, contact);
+  const c = { id: genId(), name, phone, email, createdAt: new Date().toISOString() };
+  customers.push(c); saveCusts();
   closeModal();
   renderCustomers();
 }
