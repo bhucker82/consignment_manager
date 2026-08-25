@@ -175,8 +175,8 @@
     <div class="card" style="padding:0; overflow:hidden;">
       <div class="tbl-wrap">
         <table>
-          <colgroup><col style="width:18%"><col style="width:15%"><col style="width:18%"><col style="width:8%"><col style="width:8%"><col style="width:12%"><col style="width:21%"></colgroup>
-          <thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Items</th><th>Sold</th><th>Total Sales</th><th>Actions</th></tr></thead>
+          <colgroup><col style="width:16%"><col style="width:13%"><col style="width:16%"><col style="width:7%"><col style="width:7%"><col style="width:11%"><col style="width:11%"><col style="width:19%"></colgroup>
+          <thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Items</th><th>Sold</th><th>Total Sales</th><th>Total Owing</th><th>Actions</th></tr></thead>
           <tbody id="cust-body"></tbody>
         </table>
       </div>
@@ -300,17 +300,19 @@ function renderCustomers() {
   const q = (document.getElementById('cust-search')?.value||'').toLowerCase();
   const filtered = customers.filter(c => !q || c.name.toLowerCase().includes(q) || (c.contact||'').toLowerCase().includes(q));
   const tbody = document.getElementById('cust-body');
-  if (!filtered.length) { tbody.innerHTML = `<tr><td colspan="6"><div class="empty">No customers yet — they're added automatically when you create an item.</div></td></tr>`; return; }
+  if (!filtered.length) { tbody.innerHTML = `<tr><td colspan="8"><div class="empty">No customers yet — they're added automatically when you create an item.</div></td></tr>`; return; }
   tbody.innerHTML = filtered.map(c => {
     const cItems = items.filter(i => i.customerName.toLowerCase() === c.name.toLowerCase());
     const cSold = cItems.filter(i => itemStatus(i) === 'sold');
     const totalSales = cSold.reduce((s,i) => s+Number(i.salePrice||0), 0);
+    const totalOwing = cSold.filter(i => !i.paidOut).reduce((s,i) => s+Number(i.salePrice||0)*0.8, 0);
     return `<tr>
       <td title="${esc(c.name)}" style="font-weight:600">${esc(c.name)}</td>
       <td title="${esc(c.phone||'')}">${esc(c.phone||'—')}</td>
       <td title="${esc(c.email||'')}">${esc(c.email||'—')}</td>
       <td>${cItems.length}</td><td>${cSold.length}</td>
       <td>${cSold.length ? fmtMoney(totalSales) : '—'}</td>
+      <td style="${totalOwing>0?'color:var(--danger);font-weight:600':''}">${totalOwing>0?fmtMoney(totalOwing):'—'}</td>
       <td><div class="row-actions">
         <button class="btn btn-sm btn-primary" onclick="openAddModal({customerName:'${esc(c.name)}',contact:'${esc(c.phone||'')}',email:'${esc(c.email||'')}'})">+ Item</button>
         <button class="btn btn-sm" onclick="editCustomer('${c.id}')">Edit</button>
