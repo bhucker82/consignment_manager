@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Consignment Manager</title>
+<title>Stonker Boardsports — Consignment Sales</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
@@ -105,16 +105,15 @@
 <div class="app">
   <div class="header">
     <div>
-      <h1>🏄 Consignment Manager</h1>
-      <p>20% store commission · 80% to seller</p>
+      <h1>🏄 Stonker Boardsports</h1>
+      <p>Consignment Sales</p>
     </div>
     <div class="header-btns">
-      <button class="btn" onclick="exportData()" title="Export all data as a backup file">💾 Export</button>
-      <button class="btn" onclick="document.getElementById('import-input').click()" title="Restore data from a backup file">📂 Import</button>
-      <input type="file" id="import-input" accept=".json" style="display:none" onchange="importData(event)">
+      <button class="btn" onclick="openDataModal()">⇅ Import / Export</button>
+      <button class="btn" onclick="openSettingsModal()">⚙ Commission Rates</button>
       <button class="btn" onclick="switchTab('customers', document.querySelectorAll('.tab')[3])">👥 Customers</button>
+      <button class="btn btn-primary" onclick="openAddModal()">+ Add Item</button>
     </div>
-
   </div>
 
   <div class="stats" id="stats"></div>
@@ -151,8 +150,8 @@
     <div class="card" style="padding:0; overflow:hidden;">
       <div class="tbl-wrap">
         <table>
-          <colgroup><col style="width:12%"><col style="width:14%"><col style="width:9%"><col style="width:10%"><col style="width:10%"><col style="width:10%"><col style="width:10%"><col style="width:9%"><col style="width:16%"></colgroup>
-          <thead><tr><th>Customer</th><th>Product</th><th>Sale $</th><th>Commission</th><th>Seller Gets</th><th>Brought In</th><th>Sold On</th><th>Paid Out</th><th>Actions</th></tr></thead>
+          <colgroup><col style="width:11%"><col style="width:12%"><col style="width:8%"><col style="width:9%"><col style="width:9%"><col style="width:11%"><col style="width:8%"><col style="width:8%"><col style="width:8%"><col style="width:16%"></colgroup>
+          <thead><tr><th>Customer</th><th>Product</th><th>Sale $</th><th>Commission</th><th>Seller Gets</th><th>Payout</th><th>Brought In</th><th>Sold On</th><th>Paid Out</th><th>Actions</th></tr></thead>
           <tbody id="sold-body"></tbody>
         </table>
       </div>
@@ -175,8 +174,8 @@
     <div class="card" style="padding:0; overflow:hidden;">
       <div class="tbl-wrap">
         <table>
-          <colgroup><col style="width:16%"><col style="width:13%"><col style="width:16%"><col style="width:7%"><col style="width:7%"><col style="width:11%"><col style="width:11%"><col style="width:19%"></colgroup>
-          <thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Items</th><th>Sold</th><th>Total Sales</th><th>Total Owing</th><th>Actions</th></tr></thead>
+          <colgroup><col style="width:18%"><col style="width:20%"><col style="width:14%"><col style="width:8%"><col style="width:8%"><col style="width:12%"><col style="width:20%"></colgroup>
+          <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Items</th><th>Sold</th><th>Total Sales</th><th>Actions</th></tr></thead>
           <tbody id="cust-body"></tbody>
         </table>
       </div>
@@ -187,7 +186,14 @@
 </div>
 
 <script>
-const COMMISSION = 0.20;
+const LEGACY_RATE = 0.20; // rate applied to any sale recorded before per-sale rates existed
+const SETTINGS_KEY = 'consignment_settings_v1';
+const DEFAULT_RATES = { cash: 25, credit: 15 }; // percentages
+const PAYOUT_TYPES = [
+  { key: 'cash',     label: 'Cash transfer', short: 'Cash' },
+  { key: 'credit',   label: 'Shop credit', short: 'Credit' }
+];
+let rates = { ...DEFAULT_RATES };
 const CATEGORIES = ['Foil','Kite','SUP','Surf'];
 const CONDITIONS = ['New','Like New','Good','Fair','Poor'];
 const ITEMS_KEY = 'consignment_manager_v1';
@@ -197,35 +203,74 @@ let items = [];
 let customers = [];
 let filterStatus = '';
 
+function splitContact(contact) {
+  if (!contact) return { email: '', phone: '' };
+  const parts = contact.split(/[\/,]|\s{2,}/).map(s => s.trim()).filter(Boolean);
+  let email = '', phone = '';
+  parts.forEach(p => { if (/@/.test(p)) email = email || p; else phone = phone || p; });
+  if (!email && !phone) { if (/@/.test(contact)) email = contact; else phone = contact; }
+  return { email, phone };
+}
+
 function loadData() {
   try { items = JSON.parse(localStorage.getItem(ITEMS_KEY) || '[]'); } catch(e) { items = []; }
   try { customers = JSON.parse(localStorage.getItem(CUSTS_KEY) || '[]'); } catch(e) { customers = []; }
+  let migrated = false;
+  customers.forEach(c => {
+    if ((c.email===undefined || c.phone===undefined) && c.contact) {
+      const {email, phone} = splitContact(c.contact);
+      c.email = c.email || email; c.phone = c.phone || phone; migrated = true;
+    }
+    if (c.email===undefined) c.email='';
+    if (c.phone===undefined) c.phone='';
+  });
+  items.forEach(i => {
+    if ((i.customerEmail===undefined || i.customerPhone===undefined) && i.contact) {
+      const {email, phone} = splitContact(i.contact);
+      i.customerEmail = i.customerEmail || email; i.customerPhone = i.customerPhone || phone; migrated = true;
+    }
+    if (i.customerEmail===undefined) i.customerEmail='';
+    if (i.customerPhone===undefined) i.customerPhone='';
+  });
+  if (migrated) { saveCusts(); saveItems(); }
+  try {
+    const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
+    if (s && s.rates) {
+      PAYOUT_TYPES.forEach(t => {
+        const v = Number(s.rates[t.key]);
+        if (isFinite(v) && v >= 0 && v <= 100) rates[t.key] = v;
+      });
+    }
+  } catch(e) {}
+}
+function saveRates() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ rates })); } catch(e) {} }
+function rateOf(item) { return typeof item.commissionRate === 'number' ? item.commissionRate : LEGACY_RATE; }
+function commOf(item) { return Math.round(Number(item.salePrice||0) * rateOf(item) * 100) / 100; }
+function sellerOf(item) { return Math.round((Number(item.salePrice||0) - commOf(item)) * 100) / 100; }
+function fmtPct(r) { return (Math.round(r * 10000) / 100) + '%'; }
+function payoutLabel(key, short) {
+  // Sales recorded before payout types existed (or under the retired Standard rate) have no matching type
+  const t = PAYOUT_TYPES.find(t => t.key === key) || { label: 'Earlier sale', short: 'Earlier' };
+  return short ? t.short : t.label;
 }
 function saveItems() { localStorage.setItem(ITEMS_KEY, JSON.stringify(items)); }
 function saveCusts() { localStorage.setItem(CUSTS_KEY, JSON.stringify(customers)); }
 function genId() { return Date.now().toString(36) + Math.random().toString(36).slice(2,6); }
-function esc(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function esc(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
 function fmtDate(d) { if(!d) return '—'; return new Date(d+'T00:00:00').toLocaleDateString('en-AU',{day:'2-digit',month:'short',year:'2-digit'}); }
 function fmtMoney(n) { return '$' + Number(n).toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2}); }
 
-function upsertCustomer(name, contact) {
-  name = name.trim(); contact = (contact||'').trim();
-  let c = customers.find(c => c.name.toLowerCase() === name.toLowerCase());
-  if (c) { if (contact && contact !== c.contact) { c.contact = contact; saveCusts(); } return c; }
-  c = { id: genId(), name, contact, createdAt: new Date().toISOString() };
-  customers.push(c); saveCusts(); return c;
-}
-
-function upsertCustomerFull(name, phone, email) {
-  name = name.trim(); phone = (phone||'').trim(); email = (email||'').trim();
+function upsertCustomer(name, email, phone) {
+  name = name.trim(); email = (email||'').trim(); phone = (phone||'').trim();
   let c = customers.find(c => c.name.toLowerCase() === name.toLowerCase());
   if (c) {
-    if (phone) c.phone = phone;
-    if (email) c.email = email;
-    c.contact = [c.phone||'', c.email||''].filter(Boolean).join(' · ');
-    saveCusts(); return c;
+    let changed = false;
+    if (email && email !== c.email) { c.email = email; changed = true; }
+    if (phone && phone !== c.phone) { c.phone = phone; changed = true; }
+    if (changed) saveCusts();
+    return c;
   }
-  c = { id: genId(), name, phone, email, contact: [phone,email].filter(Boolean).join(' · '), createdAt: new Date().toISOString() };
+  c = { id: genId(), name, email, phone, createdAt: new Date().toISOString() };
   customers.push(c); saveCusts(); return c;
 }
 
@@ -240,12 +285,14 @@ function renderStats() {
   const active = items.filter(i => itemStatus(i) === 'active');
   const sold = items.filter(i => itemStatus(i) === 'sold');
   const totalSales = sold.reduce((s,i) => s + Number(i.salePrice||0), 0);
-  const owing = sold.filter(i => !i.paidOut).reduce((s,i) => s + Number(i.salePrice||0)*0.8, 0);
+  const totalComm = sold.reduce((s,i) => s + commOf(i), 0);
+  const unpaid = sold.filter(i => !i.paidOut).reduce((s,i) => s + sellerOf(i), 0);
+  const avgRate = totalSales ? fmtPct(totalComm / totalSales) + ' avg of sales' : 'of sales';
   document.getElementById('stats').innerHTML = `
     <div class="stat"><p class="stat-label">Active Listings</p><p class="stat-val">${active.length}</p></div>
     <div class="stat"><p class="stat-label">Total Sales</p><p class="stat-val">${fmtMoney(totalSales)}</p></div>
-    <div class="stat"><p class="stat-label">Store Commission</p><p class="stat-val">${fmtMoney(totalSales*COMMISSION)}</p><p class="stat-sub">20% of sales</p></div>
-    <div class="stat" style="border:1px solid rgba(163,45,45,0.25);background:var(--danger-bg)"><p class="stat-label" style="color:var(--danger)">Owing to Sellers</p><p class="stat-val" style="color:var(--danger)">${fmtMoney(owing)}</p><p class="stat-sub" style="color:var(--danger)">unpaid credits</p></div>`;
+    <div class="stat"><p class="stat-label">Store Commission</p><p class="stat-val">${fmtMoney(totalComm)}</p><p class="stat-sub">${avgRate}</p></div>
+    <div class="stat"><p class="stat-label">Payouts Pending</p><p class="stat-val">${fmtMoney(unpaid)}</p><p class="stat-sub">owed to sellers</p></div>`;
 }
 
 function renderInventory() {
@@ -258,7 +305,7 @@ function renderInventory() {
     return true;
   });
   const tbody = document.getElementById('inv-body');
-  if (!filtered.length) { tbody.innerHTML = `<tr><td colspan="8"><div class="empty">No items found. Go to the Customers tab to add an item.</div></td></tr>`; return; }
+  if (!filtered.length) { tbody.innerHTML = `<tr><td colspan="8"><div class="empty">No items found. Click <strong>+ Add Item</strong> to get started.</div></td></tr>`; return; }
   tbody.innerHTML = filtered.map(item => {
     const st = itemStatus(item);
     return `<tr>
@@ -279,18 +326,21 @@ function renderInventory() {
 function renderSold() {
   const sold = items.filter(i => itemStatus(i) === 'sold');
   const tbody = document.getElementById('sold-body');
-  if (!sold.length) { tbody.innerHTML = `<tr><td colspan="9"><div class="empty">No sales recorded yet.</div></td></tr>`; return; }
+  if (!sold.length) { tbody.innerHTML = `<tr><td colspan="10"><div class="empty">No sales recorded yet.</div></td></tr>`; return; }
   tbody.innerHTML = sold.map(item => {
     const sale = Number(item.salePrice);
+    const isCredit = item.payoutType === 'credit';
+    const payout = `${payoutLabel(item.payoutType, true)} · ${fmtPct(rateOf(item))}`;
     return `<tr>
       <td title="${esc(item.customerName)}">${esc(item.customerName)}</td>
       <td title="${esc(item.product)}">${esc(item.product)}</td>
-      <td>${fmtMoney(sale)}</td><td>${fmtMoney(sale*0.2)}</td>
-      <td style="${!item.paidOut?'color:var(--danger);font-weight:600':''}">${item.paidOut?fmtMoney(sale*0.8):'$0.00'}</td>
+      <td>${fmtMoney(sale)}</td><td>${fmtMoney(commOf(item))}</td><td>${fmtMoney(sellerOf(item))}</td>
+      <td title="${esc(payoutLabel(item.payoutType) + ' — ' + fmtPct(rateOf(item)) + ' commission')}">${esc(payout)}</td>
       <td>${fmtDate(item.dateBroughtIn)}</td><td>${fmtDate(item.saleDate)}</td>
-      <td>${item.paidOut?'<span class="badge badge-active">Paid</span>':'<span class="badge badge-withdrawn" style="color:var(--danger);background:var(--danger-bg);border-color:rgba(163,45,45,0.3)">Owing</span>'}</td>
+      <td>${item.paidOut?`<span class="badge badge-active">${isCredit?'Credited':'Paid'}</span>`:'<span class="badge badge-withdrawn">Pending</span>'}</td>
       <td><div class="row-actions">
-        ${!item.paidOut?`<button class="btn btn-sm btn-success" onclick="markPaid('${item.id}')">Pay Out</button>`:''}
+        ${!item.paidOut?`<button class="btn btn-sm btn-success" onclick="markPaid('${item.id}')">${isCredit?'Issue Credit':'Pay Out'}</button>`:''}
+        <button class="btn btn-sm" onclick="openEditSaleModal('${item.id}')">Edit</button>
         <button class="icon-btn" onclick="deleteItem('${item.id}')" title="Delete">🗑</button>
       </div></td></tr>`;
   }).join('');
@@ -298,23 +348,21 @@ function renderSold() {
 
 function renderCustomers() {
   const q = (document.getElementById('cust-search')?.value||'').toLowerCase();
-  const filtered = customers.filter(c => !q || c.name.toLowerCase().includes(q) || (c.contact||'').toLowerCase().includes(q));
+  const filtered = customers.filter(c => !q || c.name.toLowerCase().includes(q) || (c.email||'').toLowerCase().includes(q) || (c.phone||'').toLowerCase().includes(q));
   const tbody = document.getElementById('cust-body');
-  if (!filtered.length) { tbody.innerHTML = `<tr><td colspan="8"><div class="empty">No customers yet — they're added automatically when you create an item.</div></td></tr>`; return; }
+  if (!filtered.length) { tbody.innerHTML = `<tr><td colspan="7"><div class="empty">No customers yet — they're added automatically when you create an item.</div></td></tr>`; return; }
   tbody.innerHTML = filtered.map(c => {
     const cItems = items.filter(i => i.customerName.toLowerCase() === c.name.toLowerCase());
     const cSold = cItems.filter(i => itemStatus(i) === 'sold');
     const totalSales = cSold.reduce((s,i) => s+Number(i.salePrice||0), 0);
-    const totalOwing = cSold.filter(i => !i.paidOut).reduce((s,i) => s+Number(i.salePrice||0)*0.8, 0);
     return `<tr>
       <td title="${esc(c.name)}" style="font-weight:600">${esc(c.name)}</td>
-      <td title="${esc(c.phone||'')}">${esc(c.phone||'—')}</td>
-      <td title="${esc(c.email||'')}">${esc(c.email||'—')}</td>
+      <td title="${esc(c.email)}">${esc(c.email)||'—'}</td>
+      <td title="${esc(c.phone)}">${esc(c.phone)||'—'}</td>
       <td>${cItems.length}</td><td>${cSold.length}</td>
       <td>${cSold.length ? fmtMoney(totalSales) : '—'}</td>
-      <td style="${totalOwing>0?'color:var(--danger);font-weight:600':''}">${totalOwing>0?fmtMoney(totalOwing):'—'}</td>
       <td><div class="row-actions">
-        <button class="btn btn-sm btn-primary" onclick="openAddModal({customerName:'${esc(c.name)}',contact:'${esc(c.phone||'')}',email:'${esc(c.email||'')}'})">+ Item</button>
+        <button class="btn btn-sm btn-primary" onclick="addItemForCustomer('${c.id}')">+ Item</button>
         <button class="btn btn-sm" onclick="editCustomer('${c.id}')">Edit</button>
         <button class="icon-btn" onclick="deleteCustomer('${c.id}')" title="Delete">🗑</button>
       </div></td></tr>`;
@@ -332,26 +380,14 @@ function renderReports() {
   const byCat = {}; sold.forEach(i => { byCat[i.category||'Other'] = (byCat[i.category||'Other']||0) + Number(i.salePrice); });
   const cats = Object.entries(byCat).sort((a,b)=>b[1]-a[1]); const maxCat = cats[0]?.[1]||1;
   document.getElementById('by-category').innerHTML = cats.length ? cats.map(([c,a]) => `
-    <div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px"><span>${c}</span><span style="color:var(--text2)">${fmtMoney(a)}</span></div>
+    <div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px"><span>${esc(c)}</span><span style="color:var(--text2)">${fmtMoney(a)}</span></div>
     <div style="height:7px;background:var(--bg3);border-radius:4px"><div style="height:100%;width:${(a/maxCat*100).toFixed(1)}%;background:#1D9E75;border-radius:4px"></div></div></div>`).join('')
     : '<p style="color:var(--text2);font-size:13px">No sales yet.</p>';
-  const byM = {};
-  sold.forEach(i => {
-    const m = i.saleDate?i.saleDate.slice(0,7):'Unknown';
-    if(!byM[m]) byM[m]={sales:0,count:0,paid:0,owing:0};
-    byM[m].sales += Number(i.salePrice);
-    byM[m].count++;
-    if(i.paidOut) byM[m].paid += Number(i.salePrice)*0.8;
-    else byM[m].owing += Number(i.salePrice)*0.8;
-  });
+  const byM = {}; sold.forEach(i => { const m = i.saleDate?i.saleDate.slice(0,7):'Unknown'; if(!byM[m])byM[m]={sales:0,count:0,comm:0,seller:0}; byM[m].sales+=Number(i.salePrice); byM[m].comm+=commOf(i); byM[m].seller+=sellerOf(i); byM[m].count++; });
   const months = Object.entries(byM).sort((a,b)=>b[0].localeCompare(a[0]));
   document.getElementById('monthly-summary').innerHTML = months.length ? `
-    <table><thead><tr><th>Month</th><th>Items Sold</th><th>Total Sales</th><th>Commission (20%)</th><th>Paid to Sellers</th><th>Owing to Sellers</th></tr></thead>
-    <tbody>${months.map(([m,d])=>`<tr>
-      <td>${m}</td><td>${d.count}</td><td>${fmtMoney(d.sales)}</td><td>${fmtMoney(d.sales*0.2)}</td>
-      <td>${fmtMoney(d.paid)}</td>
-      <td style="${d.owing>0?'color:var(--danger);font-weight:600':''}">${d.owing>0?fmtMoney(d.owing):'—'}</td>
-    </tr>`).join('')}</tbody></table>`
+    <table><thead><tr><th>Month</th><th>Items Sold</th><th>Total Sales</th><th>Commission</th><th>Paid to Sellers</th></tr></thead>
+    <tbody>${months.map(([m,d])=>`<tr><td>${m}</td><td>${d.count}</td><td>${fmtMoney(d.sales)}</td><td>${fmtMoney(d.comm)}</td><td>${fmtMoney(d.seller)}</td></tr>`).join('')}</tbody></table>`
     : '<p style="color:var(--text2);font-size:13px">No sales yet.</p>';
 }
 
@@ -367,34 +403,26 @@ function switchTab(name, el) {
 
 function closeModal() { document.getElementById('modal-container').innerHTML = ''; }
 
-function openAddModal(prefill={}, editId=null) {
+function openAddModal(prefill={}) {
   const today = new Date().toISOString().slice(0,10);
   const expiry = new Date(Date.now()+90*864e5).toISOString().slice(0,10);
   const hasPrefill = !!(prefill.customerName);
-  const saveCall = editId ? `saveItem('${editId}')` : `saveItem()`;
-  const title = editId ? 'Edit Item' : 'Add Consignment Item';
   document.getElementById('modal-container').innerHTML = `
   <div class="overlay" onclick="if(event.target===this)closeModal()">
     <div class="modal">
-      <h2>${title}</h2>
+      <h2>Add Consignment Item</h2>
       <div style="margin-bottom:14px;">
         ${hasPrefill?`<div class="customer-tag">👤 ${esc(prefill.customerName)} <button onclick="clearCustomer()" aria-label="Clear customer">×</button></div>`:''}
-        <div id="cust-field" style="${hasPrefill?'display:none':'display:flex;flex-direction:column;gap:5px;margin-bottom:12px;position:relative'}">
+        <div id="cust-field" style="${hasPrefill?'display:none':'display:flex;flex-direction:column;gap:5px;margin-bottom:12px'}">
           <label style="font-size:12px;color:var(--text2);font-weight:500;">Customer name *</label>
-          <input id="f-name" type="text" placeholder="Type or select a name…" value="${esc(prefill.customerName||'')}" oninput="onCustInput()" onblur="setTimeout(()=>{var d=document.getElementById('cust-dropdown');if(d)d.style.display='none'},300)" autocomplete="off">
+          <input id="f-name" type="text" placeholder="Start typing a name…" value="${esc(prefill.customerName||'')}" oninput="onCustInput()" autocomplete="off">
           <div id="cust-dropdown" class="customer-dropdown" style="display:none"></div>
         </div>
-        <div id="contact-field" style="${hasPrefill?'display:none':'display:flex;flex-direction:column;gap:12px;margin-bottom:12px'}">
-          <div style="display:flex;flex-direction:column;gap:5px">
-            <label style="font-size:12px;color:var(--text2);font-weight:500;">Phone</label>
-            <input id="f-phone" type="tel" placeholder="0400 000 000" value="${esc(prefill.phone||prefill.contact||'')}">
-          </div>
-          <div style="display:flex;flex-direction:column;gap:5px">
-            <label style="font-size:12px;color:var(--text2);font-weight:500;">Email</label>
-            <input id="f-email" type="email" placeholder="jane@email.com" value="${esc(prefill.email||'')}">
-          </div>
+        <div id="contact-field" style="${hasPrefill?'display:none':'display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px'}">
+          <div class="field"><label>Email</label><input id="f-email" type="email" placeholder="name@example.com" value="${esc(prefill.email||'')}"></div>
+          <div class="field"><label>Phone</label><input id="f-phone" type="text" placeholder="0400 000 000" value="${esc(prefill.phone||'')}"></div>
         </div>
-        ${hasPrefill?`<input type="hidden" id="f-name" value="${esc(prefill.customerName||'')}"><input type="hidden" id="f-contact" value="${esc(prefill.contact||'')}">`:''}
+        ${hasPrefill?`<input type="hidden" id="f-name" value="${esc(prefill.customerName||'')}"><input type="hidden" id="f-email" value="${esc(prefill.email||'')}"><input type="hidden" id="f-phone" value="${esc(prefill.phone||'')}">`:''}
       </div>
       <div class="form-grid">
         <div class="field"><label>Product name *</label><input id="f-product" type="text" placeholder="Twin tip kite board" value="${esc(prefill.product||'')}"></div>
@@ -409,7 +437,7 @@ function openAddModal(prefill={}, editId=null) {
       <div class="field" style="margin-top:12px"><label>Notes / description</label><textarea id="f-notes" placeholder="Size, volume, year, serial number, condition details…">${esc(prefill.notes||'')}</textarea></div>
       <div class="actions">
         <button class="btn" onclick="closeModal()">Cancel</button>
-        <button class="btn btn-primary" onclick="${saveCall}">Save Item</button>
+        <button class="btn btn-primary" onclick="saveItem()">Save Item</button>
       </div>
     </div>
   </div>`;
@@ -420,63 +448,64 @@ function clearCustomer() {
   document.getElementById('cust-field').style.flexDirection='column';
   document.getElementById('cust-field').style.gap='5px';
   document.getElementById('cust-field').style.marginBottom='12px';
-  document.getElementById('contact-field').style.display='flex';
-  document.getElementById('contact-field').style.flexDirection='column';
-  document.getElementById('contact-field').style.gap='5px';
+  document.getElementById('contact-field').style.display='grid';
+  document.getElementById('contact-field').style.gridTemplateColumns='1fr 1fr';
+  document.getElementById('contact-field').style.gap='12px';
   document.getElementById('contact-field').style.marginBottom='12px';
   const tag = document.querySelector('.customer-tag'); if(tag) tag.remove();
   document.getElementById('f-name').value='';
-  document.getElementById('f-contact').value='';
+  document.getElementById('f-email').value='';
+  document.getElementById('f-phone').value='';
   document.getElementById('f-name').focus();
 }
 
-function showCustDropdown(matches) {
-  const dd = document.getElementById('cust-dropdown');
-  if (!dd) return;
-  if (!matches.length) { dd.style.display='none'; return; }
-  dd.innerHTML = matches.map(c => `
-    <div class="customer-option" onmousedown="selectCustomer('${c.id}')">
-      <div class="cname">${esc(c.name)}</div>
-      ${c.contact?`<div class="ccontact">${esc(c.contact)}</div>`:''}
-    </div>`).join('');
-  dd.style.display='block';
-}
-
 function onCustInput() {
-  const q = document.getElementById('f-name').value.toLowerCase().trim();
-  const matches = q
-    ? customers.filter(c => c.name.toLowerCase().includes(q)).slice(0,8)
-    : customers.slice().sort((a,b)=>a.name.localeCompare(b.name)).slice(0,8);
-  showCustDropdown(matches);
+  const q = document.getElementById('f-name').value.toLowerCase();
+  const dd = document.getElementById('cust-dropdown');
+  if (!q) { dd.style.display='none'; return; }
+  const matches = customers.filter(c => c.name.toLowerCase().includes(q)).slice(0,6);
+  if (!matches.length) { dd.style.display='none'; return; }
+  dd.innerHTML = matches.map(c => {
+    const details = [c.email, c.phone].filter(Boolean).join(' · ');
+    return `
+    <div class="customer-option" onclick="selectCustomer('${c.id}')">
+      <div class="cname">${esc(c.name)}</div>
+      ${details?`<div class="ccontact">${esc(details)}</div>`:''}
+    </div>`;
+  }).join('');
+  dd.style.display='block';
 }
 
 function selectCustomer(id) {
   const c = customers.find(x=>x.id===id); if(!c) return;
-  const nameEl = document.getElementById('f-name');
-  const contactEl = document.getElementById('f-contact');
-  const dd = document.getElementById('cust-dropdown');
-  if(nameEl) nameEl.value = c.name;
-  if(contactEl) { contactEl.value = c.contact||''; contactEl.classList.add('autofilled'); setTimeout(()=>contactEl.classList.remove('autofilled'),1500); }
-  if(dd) dd.style.display='none';
+  document.getElementById('f-name').value = c.name;
+  document.getElementById('f-email').value = c.email||'';
+  document.getElementById('f-phone').value = c.phone||'';
+  document.getElementById('f-email').classList.add('autofilled');
+  document.getElementById('f-phone').classList.add('autofilled');
+  document.getElementById('cust-dropdown').style.display='none';
+  setTimeout(()=>{
+    document.getElementById('f-email').classList.remove('autofilled');
+    document.getElementById('f-phone').classList.remove('autofilled');
+  },1500);
 }
 
 function saveItem(existingId) {
   const nameEl = document.getElementById('f-name');
   const name = nameEl ? nameEl.value.trim() : '';
-  const phoneEl = document.getElementById('f-phone');
-  const phone = phoneEl ? phoneEl.value.trim() : '';
   const emailEl = document.getElementById('f-email');
   const email = emailEl ? emailEl.value.trim() : '';
-  const contact = [phone, email].filter(Boolean).join(' · ');
+  const phoneEl = document.getElementById('f-phone');
+  const phone = phoneEl ? phoneEl.value.trim() : '';
   const product = document.getElementById('f-product').value.trim();
   const start = parseFloat(document.getElementById('f-start').value);
   const min = parseFloat(document.getElementById('f-min').value);
   if (!name||!product||isNaN(start)||isNaN(min)) { alert('Please fill in all required fields.'); return; }
   if (min > start) { alert('Minimum price cannot exceed starting price.'); return; }
-  upsertCustomerFull(name, phone, email);
+  upsertCustomer(name, email, phone);
   const existing = existingId ? items.find(i=>i.id===existingId) : null;
   const item = {
-    id: existingId||genId(), customerName:name, contact, phone, email,
+    id: existingId||genId(), customerName:name, customerEmail:email, customerPhone:phone,
     product, category:document.getElementById('f-cat').value,
     condition:document.getElementById('f-cond').value,
     brand:document.getElementById('f-brand').value.trim(),
@@ -490,6 +519,8 @@ function saveItem(existingId) {
     paymentMethod:existing?existing.paymentMethod:undefined,
     buyerName:existing?existing.buyerName:undefined,
     paidOut:existing?existing.paidOut:undefined,
+    commissionRate:existing?existing.commissionRate:undefined,
+    payoutType:existing?existing.payoutType:undefined,
     addedAt:existing?existing.addedAt:new Date().toISOString()
   };
   if (existingId) { items[items.findIndex(i=>i.id===existingId)] = item; }
@@ -499,56 +530,120 @@ function saveItem(existingId) {
 
 function openEditModal(id) {
   const item = items.find(i=>i.id===id); if(!item) return;
-  openAddModal(item, id);
+  openAddModal(item);
+  document.querySelector('.modal h2').textContent = 'Edit Item';
+  document.querySelector('.btn-primary').setAttribute('onclick', `saveItem('${id}')`);
 }
 
-function openSellModal(id) {
+function openSellModal(id, editing=false) {
   const item = items.find(i=>i.id===id); if(!item) return;
   const today = new Date().toISOString().slice(0,10);
+  const hasType = PAYOUT_TYPES.some(t => t.key === item.payoutType);
+  const curType = editing ? (hasType ? item.payoutType : '') : PAYOUT_TYPES[0].key;
+  const curRate = editing ? Math.round(rateOf(item)*10000)/100 : rates[PAYOUT_TYPES[0].key];
+  const typeOpts = PAYOUT_TYPES.map(t => `<option value="${t.key}" ${curType===t.key?'selected':''}>${t.label} (${rates[t.key]}%)</option>`).join('')
+    + (editing && !hasType ? `<option value="" selected>Earlier sale (${fmtPct(rateOf(item))})</option>` : '');
+  const payOpts = ['Cash','Card','Bank Transfer','Other'].map(m => `<option ${editing && item.paymentMethod===m?'selected':''}>${m}</option>`).join('');
   document.getElementById('modal-container').innerHTML = `
   <div class="overlay" onclick="if(event.target===this)closeModal()">
     <div class="modal">
-      <h2>Record Sale</h2>
+      <h2>${editing ? 'Edit Sale' : 'Record Sale'}</h2>
       <p style="font-size:14px;color:var(--text2);margin-bottom:.5rem">${esc(item.product)} — ${esc(item.customerName)}</p>
       <p style="font-size:12px;color:var(--text2);margin-bottom:1rem">Starting: ${fmtMoney(item.startPrice)} · Minimum: ${fmtMoney(item.minPrice)}</p>
       <div class="form-grid">
-        <div class="field"><label>Sale price ($) *</label><input id="s-price" type="number" min="${item.minPrice}" step="0.01" placeholder="${item.startPrice}" oninput="updateComm()"></div>
-        <div class="field"><label>Sale date</label><input id="s-date" type="date" value="${today}"></div>
-        <div class="field"><label>Payment method</label><select id="s-pay"><option>Cash</option><option>Card</option><option>Bank Transfer</option><option>Other</option></select></div>
-        <div class="field"><label>Buyer name (optional)</label><input id="s-buyer" type="text" placeholder="Optional"></div>
+        <div class="field"><label>Sale price ($) *</label><input id="s-price" type="number" min="${item.minPrice}" step="0.01" placeholder="${item.startPrice}" value="${editing ? item.salePrice : ''}" oninput="updateComm()"></div>
+        <div class="field"><label>Sale date</label><input id="s-date" type="date" value="${editing ? (item.saleDate||today) : today}"></div>
+        <div class="field"><label>Seller payout type</label><select id="s-type" onchange="onPayoutTypeChange()">${typeOpts}</select></div>
+        <div class="field"><label>Commission rate (%) — editable</label><input id="s-rate" type="number" min="0" max="100" step="0.5" value="${curRate}" oninput="updateComm()"></div>
+        <div class="field"><label>Payment method</label><select id="s-pay">${payOpts}</select></div>
+        <div class="field"><label>Buyer name (optional)</label><input id="s-buyer" type="text" placeholder="Optional" value="${editing ? esc(item.buyerName||'') : ''}"></div>
       </div>
+      ${editing ? `<label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px;cursor:pointer"><input id="s-paid" type="checkbox" ${item.paidOut?'checked':''}> Seller has been paid out / credited</label>` : ''}
       <div class="comm-box">
         <p style="font-size:12px;font-weight:600;color:var(--text2);margin-bottom:8px">Commission Breakdown</p>
         <div class="comm-row"><span>Sale price</span><span id="cc-sale" style="font-weight:500">—</span></div>
-        <div class="comm-row"><span>Store commission (20%)</span><span id="cc-comm" style="color:var(--danger)">—</span></div>
-        <div class="comm-row total"><span>Seller receives (80%)</span><span id="cc-seller" style="color:var(--success)">—</span></div>
+        <div class="comm-row"><span>Store commission (<span id="cc-comm-pct">${curRate}</span>%)</span><span id="cc-comm" style="color:var(--danger)">—</span></div>
+        <div class="comm-row total"><span>Seller receives (<span id="cc-seller-pct">${Math.round((100 - curRate)*100)/100}</span>%)</span><span id="cc-seller" style="color:var(--success)">—</span></div>
       </div>
       <div class="actions">
+        ${editing ? `<button class="btn btn-danger" style="margin-right:auto" onclick="undoSale('${id}')">Undo sale</button>` : ''}
         <button class="btn" onclick="closeModal()">Cancel</button>
-        <button class="btn btn-primary" onclick="recordSale('${id}')">Record Sale</button>
+        <button class="btn btn-primary" onclick="${editing ? 'saveSaleEdit' : 'recordSale'}('${id}')">${editing ? 'Save Changes' : 'Record Sale'}</button>
       </div>
     </div>
   </div>`;
+  updateComm();
+}
+
+function onPayoutTypeChange() {
+  const key = document.getElementById('s-type').value;
+  if (rates[key] !== undefined) document.getElementById('s-rate').value = rates[key];
+  updateComm();
 }
 
 function updateComm() {
+  const r = parseFloat(document.getElementById('s-rate').value);
+  const rateOk = !isNaN(r) && r >= 0 && r <= 100;
+  document.getElementById('cc-comm-pct').textContent = rateOk ? (Math.round(r*100)/100) : '—';
+  document.getElementById('cc-seller-pct').textContent = rateOk ? (Math.round((100-r)*100)/100) : '—';
   const p = parseFloat(document.getElementById('s-price').value);
-  if (isNaN(p)) { ['cc-sale','cc-comm','cc-seller'].forEach(id=>document.getElementById(id).textContent='—'); return; }
+  if (isNaN(p) || !rateOk) {
+    ['cc-sale','cc-comm','cc-seller'].forEach(id=>document.getElementById(id).textContent='—');
+    if (!isNaN(p)) document.getElementById('cc-sale').textContent = fmtMoney(p);
+    return;
+  }
+  const comm = Math.round(p*r/100*100)/100;
   document.getElementById('cc-sale').textContent = fmtMoney(p);
-  document.getElementById('cc-comm').textContent = fmtMoney(p*0.2);
-  document.getElementById('cc-seller').textContent = fmtMoney(p*0.8);
+  document.getElementById('cc-comm').textContent = fmtMoney(comm);
+  document.getElementById('cc-seller').textContent = fmtMoney(p - comm);
+}
+
+// Reads and validates the sale form; returns null (after alerting) if anything is wrong
+function readSaleForm(item) {
+  const p = parseFloat(document.getElementById('s-price').value);
+  const r = parseFloat(document.getElementById('s-rate').value);
+  if (isNaN(p)||p<=0) { alert('Please enter a valid sale price.'); return null; }
+  if (p < item.minPrice) { alert(`Sale price cannot be below the minimum of ${fmtMoney(item.minPrice)}.`); return null; }
+  if (isNaN(r)||r<0||r>100) { alert('Please enter a commission rate between 0 and 100%.'); return null; }
+  return {
+    price: p, rate: r/100,
+    type: document.getElementById('s-type').value,
+    date: document.getElementById('s-date').value,
+    pay: document.getElementById('s-pay').value,
+    buyer: document.getElementById('s-buyer').value.trim()
+  };
+}
+
+function applySaleForm(item, f) {
+  item.salePrice = f.price; item.commissionRate = f.rate;
+  if (f.type) item.payoutType = f.type; else delete item.payoutType;
+  item.saleDate = f.date; item.paymentMethod = f.pay; item.buyerName = f.buyer;
 }
 
 function recordSale(id) {
-  const p = parseFloat(document.getElementById('s-price').value);
-  const item = items.find(i=>i.id===id);
-  if (isNaN(p)||p<=0) { alert('Please enter a valid sale price.'); return; }
-  if (p < item.minPrice) { alert(`Sale price cannot be below the minimum of ${fmtMoney(item.minPrice)}.`); return; }
-  item.status='sold'; item.salePrice=p;
-  item.saleDate=document.getElementById('s-date').value;
-  item.paymentMethod=document.getElementById('s-pay').value;
-  item.buyerName=document.getElementById('s-buyer').value.trim();
-  item.paidOut=false;
+  const item = items.find(i=>i.id===id); if(!item) return;
+  const f = readSaleForm(item); if (!f) return;
+  applySaleForm(item, f);
+  item.status = 'sold'; item.paidOut = false;
+  saveItems(); closeModal(); renderAll();
+}
+
+function openEditSaleModal(id) { openSellModal(id, true); }
+
+function saveSaleEdit(id) {
+  const item = items.find(i=>i.id===id); if(!item) return;
+  const f = readSaleForm(item); if (!f) return;
+  applySaleForm(item, f);
+  item.paidOut = document.getElementById('s-paid').checked;
+  saveItems(); closeModal(); renderAll();
+}
+
+function undoSale(id) {
+  const item = items.find(i=>i.id===id); if(!item) return;
+  const warn = item.paidOut ? '\n\nNote: this sale is currently marked as paid out / credited.' : '';
+  if (!confirm(`Undo the sale of "${item.product}" and return it to inventory? The sale details will be removed.${warn}`)) return;
+  item.status = 'active';
+  ['salePrice','saleDate','paymentMethod','buyerName','paidOut','commissionRate','payoutType'].forEach(k => delete item[k]);
   saveItems(); closeModal(); renderAll();
 }
 
@@ -560,14 +655,222 @@ function withdrawItem(id) {
 
 function markPaid(id) {
   const item = items.find(i=>i.id===id);
-  if (!confirm(`Mark seller payout of ${fmtMoney(item.salePrice*0.8)} to ${item.customerName} as completed?`)) return;
+  const msg = item.payoutType === 'credit'
+    ? `Mark shop credit of ${fmtMoney(sellerOf(item))} for ${item.customerName} as issued?`
+    : `Mark seller payout of ${fmtMoney(sellerOf(item))} to ${item.customerName} as completed?`;
+  if (!confirm(msg)) return;
   item.paidOut=true; saveItems(); renderAll();
+}
+
+function openSettingsModal() {
+  document.getElementById('modal-container').innerHTML = `
+  <div class="overlay" onclick="if(event.target===this)closeModal()">
+    <div class="modal">
+      <h2>Commission Rates</h2>
+      <p style="font-size:13px;color:var(--text2);margin-bottom:1rem">These are the default rates offered when recording a sale. You can still override the rate on any individual sale. Changing them won't affect sales already recorded.</p>
+      <div class="form-grid" style="grid-template-columns:1fr;margin-bottom:1rem">
+        ${PAYOUT_TYPES.map(t=>`<div class="field"><label>${t.label} — store commission (%)</label><input id="rate-${t.key}" type="number" min="0" max="100" step="0.5" value="${rates[t.key]}"></div>`).join('')}
+      </div>
+      <div class="actions">
+        <button class="btn" onclick="resetRates()" style="margin-right:auto">Reset to defaults</button>
+        <button class="btn" onclick="closeModal()">Cancel</button>
+        <button class="btn btn-primary" onclick="saveSettings()">Save</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function saveSettings() {
+  const next = {};
+  for (const t of PAYOUT_TYPES) {
+    const v = parseFloat(document.getElementById('rate-'+t.key).value);
+    if (isNaN(v) || v < 0 || v > 100) { alert(`Please enter a rate between 0 and 100 for "${t.label}".`); return; }
+    next[t.key] = v;
+  }
+  rates = next; saveRates(); closeModal(); renderAll();
+}
+
+/* ---------- Import / Export ---------- */
+function stamp() { return new Date().toISOString().slice(0,10); }
+
+function downloadFile(name, text, type) {
+  const blob = new Blob([text], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function csvCell(v) {
+  const s = (v === undefined || v === null) ? '' : String(v);
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function toCsv(headers, rows) {
+  return '﻿' + [headers, ...rows].map(r => r.map(csvCell).join(',')).join('\r\n');
+}
+
+function exportBackup() {
+  const data = { app: 'stonker-consignment', version: 1, exportedAt: new Date().toISOString(), items, customers, settings: { rates } };
+  downloadFile(`stonker-consignment-backup-${stamp()}.json`, JSON.stringify(data, null, 2), 'application/json');
+}
+
+function exportItemsCsv() {
+  const headers = ['Customer','Email','Phone','Product','Category','Condition','Brand','Start price','Min price','Brought in','Expiry','Status','Sale price','Sale date','Commission %','Commission $','Seller gets $','Payout type','Buyer payment method','Buyer name','Paid out','Notes'];
+  const rows = items.map(i => {
+    const st = itemStatus(i), sold = st === 'sold';
+    return [i.customerName, i.customerEmail, i.customerPhone, i.product, i.category, i.condition, i.brand, i.startPrice, i.minPrice,
+      i.dateBroughtIn, i.expiryDate, st,
+      sold ? i.salePrice : '', sold ? i.saleDate : '',
+      sold ? Math.round(rateOf(i)*10000)/100 : '', sold ? commOf(i).toFixed(2) : '', sold ? sellerOf(i).toFixed(2) : '',
+      sold ? payoutLabel(i.payoutType) : '', sold ? i.paymentMethod : '', sold ? i.buyerName : '',
+      sold ? (i.paidOut ? 'Yes' : 'No') : '', i.notes];
+  });
+  downloadFile(`stonker-items-${stamp()}.csv`, toCsv(headers, rows), 'text/csv;charset=utf-8');
+}
+
+function exportCustomersCsv() {
+  const headers = ['Name','Email','Phone','Items','Sold','Total sales'];
+  const rows = customers.map(c => {
+    const ci = items.filter(i => i.customerName.toLowerCase() === c.name.toLowerCase());
+    const cs = ci.filter(i => itemStatus(i) === 'sold');
+    return [c.name, c.email, c.phone, ci.length, cs.length, cs.reduce((s,i)=>s+Number(i.salePrice||0),0).toFixed(2)];
+  });
+  downloadFile(`stonker-customers-${stamp()}.csv`, toCsv(headers, rows), 'text/csv;charset=utf-8');
+}
+
+function openDataModal() {
+  document.getElementById('modal-container').innerHTML = `
+  <div class="overlay" onclick="if(event.target===this)closeModal()">
+    <div class="modal">
+      <h2>Import / Export</h2>
+      <p class="section-title">Export</p>
+      <p style="font-size:13px;color:var(--text2);margin-bottom:10px">Your data is stored in this browser only, so take a backup regularly. The backup file can also be used to move everything to another computer.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:1.5rem">
+        <button class="btn btn-primary" onclick="exportBackup()">⬇ Full backup (.json)</button>
+        <button class="btn" onclick="exportItemsCsv()">Items (.csv)</button>
+        <button class="btn" onclick="exportCustomersCsv()">Customers (.csv)</button>
+      </div>
+      <p class="section-title">Import</p>
+      <p style="font-size:13px;color:var(--text2);margin-bottom:10px">Restore from a full backup (.json) exported from this app. The CSV exports are for spreadsheets and can't be imported back.</p>
+      <div class="field" style="margin-bottom:12px"><label>Backup file</label><input id="imp-file" type="file" accept=".json,application/json"></div>
+      <div class="field" style="margin-bottom:1rem"><label>If data already exists</label>
+        <select id="imp-mode">
+          <option value="merge">Merge — add records that aren't already here</option>
+          <option value="replace">Replace — wipe current data and use the file</option>
+        </select>
+      </div>
+      <div class="actions">
+        <button class="btn" onclick="closeModal()">Close</button>
+        <button class="btn btn-primary" onclick="doImport()">Import</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function safeId(id) { return (typeof id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(id)) ? id : genId(); }
+function str(v) { return (typeof v === 'string') ? v : (v == null ? '' : String(v)); }
+
+function doImport() {
+  const file = document.getElementById('imp-file').files[0];
+  if (!file) { alert('Choose a backup file first.'); return; }
+  const mode = document.getElementById('imp-mode').value;
+  const reader = new FileReader();
+  reader.onerror = () => alert('Could not read that file.');
+  reader.onload = () => {
+    let data;
+    try { data = JSON.parse(reader.result); } catch(e) { alert('That file is not valid JSON.'); return; }
+    if (!data || !Array.isArray(data.items) || !Array.isArray(data.customers)) {
+      alert("This doesn't look like a backup exported from this app."); return;
+    }
+    const inItems = data.items.filter(i => i && typeof i === 'object' && str(i.customerName).trim() && str(i.product).trim());
+    const inCusts = data.customers.filter(c => c && typeof c === 'object' && str(c.name).trim());
+    const skippedBad = (data.items.length - inItems.length) + (data.customers.length - inCusts.length);
+
+    if (mode === 'replace' &&
+        !confirm(`Replace ALL current data with ${inItems.length} item(s) and ${inCusts.length} customer(s) from this file?\n\nThis cannot be undone — consider exporting a backup first.`)) return;
+
+    const cleanItem = i => ({ ...i, id: safeId(i.id), customerName: str(i.customerName).trim(), product: str(i.product).trim() });
+    const cleanCust = c => ({ ...c, id: safeId(c.id), name: str(c.name).trim() });
+
+    let addedI = 0, addedC = 0, dupI = 0, dupC = 0;
+    if (mode === 'replace') {
+      items = inItems.map(cleanItem); customers = inCusts.map(cleanCust);
+      addedI = items.length; addedC = customers.length;
+      rates = { ...DEFAULT_RATES };
+      try { if (data.settings) localStorage.setItem(SETTINGS_KEY, JSON.stringify(data.settings)); else localStorage.removeItem(SETTINGS_KEY); } catch(e) {}
+    } else {
+      const haveItemIds = new Set(items.map(i => i.id));
+      const haveNames = new Set(customers.map(c => c.name.toLowerCase()));
+      const haveCustIds = new Set(customers.map(c => c.id));
+      inItems.forEach(raw => {
+        const i = cleanItem(raw);
+        if (haveItemIds.has(i.id)) { dupI++; return; }
+        haveItemIds.add(i.id); items.push(i); addedI++;
+      });
+      inCusts.forEach(raw => {
+        const c = cleanCust(raw);
+        if (haveNames.has(c.name.toLowerCase()) || haveCustIds.has(c.id)) { dupC++; return; }
+        haveNames.add(c.name.toLowerCase()); haveCustIds.add(c.id); customers.push(c); addedC++;
+      });
+    }
+    saveItems(); saveCusts();
+    // Re-run the normal load path so older backups get their contact details split and settings re-read
+    loadData();
+    // Make sure every item's customer has a customer record
+    items.forEach(i => { if (!customers.some(c => c.name.toLowerCase() === i.customerName.toLowerCase())) upsertCustomer(i.customerName, i.customerEmail, i.customerPhone); });
+    closeModal(); renderAll();
+    alert(`Import complete.\n\nItems added: ${addedI}${dupI ? ` (${dupI} already here, skipped)` : ''}\nCustomers added: ${addedC}${dupC ? ` (${dupC} already here, skipped)` : ''}` + (skippedBad ? `\n${skippedBad} invalid record(s) ignored.` : ''));
+  };
+  reader.readAsText(file);
+}
+
+function resetRates() {
+  PAYOUT_TYPES.forEach(t => { document.getElementById('rate-'+t.key).value = DEFAULT_RATES[t.key]; });
 }
 
 function deleteItem(id) {
   const item = items.find(i=>i.id===id); if(!item) return;
   if (!confirm(`Permanently delete "${item.product}" (${item.customerName})?\n\nThis cannot be undone.`)) return;
   items = items.filter(i=>i.id!==id); saveItems(); renderAll();
+}
+
+function openAddCustomerModal() {
+  document.getElementById('modal-container').innerHTML = `
+  <div class="overlay" onclick="if(event.target===this)closeModal()">
+    <div class="modal">
+      <h2>Add Customer</h2>
+      <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:1rem">
+        <div class="field"><label>Name *</label><input id="nc-name" type="text" placeholder="Full name"></div>
+        <div class="form-grid">
+          <div class="field"><label>Email</label><input id="nc-email" type="email" placeholder="name@example.com"></div>
+          <div class="field"><label>Phone</label><input id="nc-phone" type="text" placeholder="0400 000 000"></div>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn" onclick="closeModal()">Cancel</button>
+        <button class="btn btn-primary" onclick="saveNewCustomer()">Save</button>
+      </div>
+    </div>
+  </div>`;
+  setTimeout(()=>document.getElementById('nc-name').focus(),0);
+}
+
+function saveNewCustomer() {
+  const name = document.getElementById('nc-name').value.trim();
+  if (!name) { alert('Name is required.'); return; }
+  const email = document.getElementById('nc-email').value.trim();
+  const phone = document.getElementById('nc-phone').value.trim();
+  if (customers.some(c => c.name.toLowerCase() === name.toLowerCase())) {
+    alert('A customer with this name already exists.'); return;
+  }
+  upsertCustomer(name, email, phone);
+  closeModal(); renderAll();
+}
+
+function addItemForCustomer(id) {
+  const c = customers.find(x=>x.id===id); if(!c) return;
+  openAddModal({ customerName: c.name, email: c.email||'', phone: c.phone||'' });
 }
 
 function editCustomer(id) {
@@ -578,8 +881,10 @@ function editCustomer(id) {
       <h2>Edit Customer</h2>
       <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:1rem">
         <div class="field"><label>Name *</label><input id="ec-name" type="text" value="${esc(c.name)}"></div>
-        <div class="field"><label>Phone</label><input id="ec-phone" type="tel" value="${esc(c.phone||'')}"></div>
-        <div class="field"><label>Email</label><input id="ec-email" type="email" value="${esc(c.email||'')}"></div>
+        <div class="form-grid">
+          <div class="field"><label>Email</label><input id="ec-email" type="email" value="${esc(c.email||'')}"></div>
+          <div class="field"><label>Phone</label><input id="ec-phone" type="text" value="${esc(c.phone||'')}"></div>
+        </div>
       </div>
       <div class="actions">
         <button class="btn" onclick="closeModal()">Cancel</button>
@@ -595,10 +900,9 @@ function saveCustomer(id) {
   if (!name) { alert('Name is required.'); return; }
   const oldName = c.name;
   c.name = name;
-  c.phone = document.getElementById('ec-phone').value.trim();
   c.email = document.getElementById('ec-email').value.trim();
-  c.contact = [c.phone, c.email].filter(Boolean).join(' · ');
-  items.forEach(i => { if(i.customerName.toLowerCase()===oldName.toLowerCase()) i.customerName=name; });
+  c.phone = document.getElementById('ec-phone').value.trim();
+  items.forEach(i => { if(i.customerName.toLowerCase()===oldName.toLowerCase()) { i.customerName=name; i.customerEmail=c.email; i.customerPhone=c.phone; } });
   saveCusts(); saveItems(); closeModal(); renderAll();
 }
 
@@ -610,67 +914,6 @@ function deleteCustomer(id) {
     : `Permanently delete ${c.name}?`;
   if (!confirm(msg)) return;
   customers = customers.filter(x=>x.id!==id); saveCusts(); renderAll();
-}
-
-
-function openAddCustomerModal() {
-  document.getElementById('modal-container').innerHTML = `
-  <div class="overlay" onclick="if(event.target===this)closeModal()">
-    <div class="modal">
-      <h2>Add New Customer</h2>
-      <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:1rem">
-        <div class="field"><label>Name *</label><input id="nc-name" type="text" placeholder="Jane Smith"></div>
-        <div class="field"><label>Phone</label><input id="nc-phone" type="tel" placeholder="0400 000 000"></div>
-        <div class="field"><label>Email</label><input id="nc-email" type="email" placeholder="jane@email.com"></div>
-      </div>
-      <div class="actions">
-        <button class="btn" onclick="closeModal()">Cancel</button>
-        <button class="btn btn-primary" onclick="saveNewCustomer()">Save Customer</button>
-      </div>
-    </div>
-  </div>`;
-  setTimeout(()=>{ const el=document.getElementById('nc-name'); if(el) el.focus(); }, 50);
-}
-
-function saveNewCustomer() {
-  const name = document.getElementById('nc-name').value.trim();
-  const phone = document.getElementById('nc-phone').value.trim();
-  const email = document.getElementById('nc-email').value.trim();
-  if (!name) { alert('Please enter a customer name.'); return; }
-  const exists = customers.find(c => c.name.toLowerCase() === name.toLowerCase());
-  if (exists) { alert(`${name} is already in your customer list.`); return; }
-  const c = { id: genId(), name, phone, email, createdAt: new Date().toISOString() };
-  customers.push(c); saveCusts();
-  closeModal();
-  renderCustomers();
-}
-
-function exportData() {
-  const data = { items, customers, exportedAt: new Date().toISOString(), version: 1 };
-  const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  const date = new Date().toISOString().slice(0,10);
-  a.href = url; a.download = `consignment-backup-${date}.json`;
-  a.click(); URL.revokeObjectURL(url);
-}
-
-function importData(event) {
-  const file = event.target.files[0]; if(!file) return;
-  const reader = new FileReader();
-  reader.onload = function(e) {
-    try {
-      const data = JSON.parse(e.target.result);
-      if (!data.items || !Array.isArray(data.items)) { alert('Invalid backup file.'); return; }
-      if (!confirm(`This will replace all current data with the backup from ${data.exportedAt ? new Date(data.exportedAt).toLocaleString('en-AU') : 'unknown date'}. Are you sure?`)) return;
-      items = data.items || [];
-      customers = data.customers || [];
-      saveItems(); saveCusts(); renderAll();
-      alert('Data restored successfully!');
-    } catch(err) { alert('Could not read backup file. Make sure it\'s a valid export.'); }
-  };
-  reader.readAsText(file);
-  event.target.value = '';
 }
 
 loadData();
